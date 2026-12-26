@@ -1,6 +1,6 @@
 # Galaxy S9 charging under iOS 16.5: the charger guard (`max77705_chg=`)
 
-26 November 2026. Off by default. Not yet run on a phone: everything below is written from Samsung's numbers and checked
+26 November 2026. Off by default. The guard has not yet run on a phone: everything about it below is written from Samsung's numbers and checked
 on a computer (`tools/max77705-charge-test.sh`), not seen on an S9.
 
 The iOS 16.5 kernel's MAX77705 driver (`drivers/power/max77705/hakios.max77705.c`, `max77705=1`) only reads the charger,
@@ -26,6 +26,34 @@ The S9 (starlte), the S9+ (star2lte) and the Note9 (crownlte), each with Samsung
 [the S9+ and the Note9](#the-s9-star2lte-and-the-note9-crownlte)). The phone is the battery's board, picked by the loader's
 platform (`/arm-io`'s `device_type`); without one the S9's numbers are used, which are the same or lower. On any other
 phone the guard says so and does nothing.
+
+## The watchdog kick alone (`max77705_wdt=1`), seen on an S9
+
+December 2026, one S9 (starlte), iOS 16.5, on a USB cable. S-Boot leaves the charger's watchdog on (CNFG_00 0x15, WDTEN
+set). Without the kick, charging has stopped by the first 5-minute report; with it, charging goes on:
+
+| boot argument | reports at least 4 minutes into a run | charging | `on a charger, not charging` |
+|---|---|---|---|
+| none | 30, from 26 logs | 0 | 30 |
+| `max77705_wdt=1` | 49, from 35 logs | 49 | 0 |
+
+The logs are from everyday development runs, not a paired test: the images differ in other things too. "Charging" is the
+charger's own state (CHG_DTLS); the current at the battery can still be negative on a weak port under load.
+
+Without, then with (two runs, the start and the first 5-minute report of each):
+
+```
+max77705: every 5 minutes: 0.48%, 3624 mV, 1191 mA, ... a battery, charging
+max77705: every 5 minutes: 0.68%, 3436 mV, 0 mA, ... a battery, on a charger, not charging
+
+max77705: wdt: CNFG_00 0x15 (WDTEN on); CNFG_06 0xc written 0xd: kicked (0)
+max77705: every 5 minutes: 10.35%, 3723 mV, -51 mA, ... a battery, charging
+max77705: every 5 minutes: 10.39%, 3710 mV, 69 mA, ... a battery, charging
+max77705: wdt: 11 kicks, 0 with the watchdog off, 0 failed
+```
+
+`max77705_wdt=1` is off by default: an S9 left on a cable without it, and without `max77705_chg=2`, runs its battery down.
+The guard (`max77705_chg=`) was not used in any of these runs.
 
 ## What is written (`max77705_chg=2`), and why those values
 
