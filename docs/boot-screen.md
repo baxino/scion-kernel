@@ -2,8 +2,8 @@
 # The boot screen
 
 `splash=1` replaces the wall of text on the screen while the phone starts with Scion's sprout, a thin progress line and, under it, a few
-dim lines of what the kernel is saying. **Off unless asked for** (the default is today's screen), and **not yet seen on a phone**: the
-drawing is checked on a host and in QEMU (below), the phone's run is the open item.
+dim lines of what the kernel is saying. **Off unless asked for** (the default is the kernel's text). Seen on a Galaxy S9 (SM-G960F,
+iOS 16.5) in December 2026, from the loader to the first frame of iOS; the drawing is also checked on a host and in QEMU (below).
 
 ```
 sprout (centred, a little above the middle)
@@ -52,7 +52,7 @@ path, loader and kernel; `qemu/screendump.sh` saves it.
 
 ## What is not known
 
-- The phone: the key read (Volume Down while S-Boot hands over), the time the line takes on the phone, and how it looks on the panel.
+- On the phone: the key read (Volume Down while S-Boot hands over) has not been tried.
 - How good the progress guess is. 900 lines is a figure for the S9's default arguments; a run with more drivers says more.
 - Framebuffer format: the sprout assumes the usual blue-green-red-reserved the S9's UEFI reports (the loader reads the GOP's format
   and swaps for red-green-blue; the kernel assumes blue-green-red).
