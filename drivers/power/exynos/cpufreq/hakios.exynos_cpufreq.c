@@ -432,7 +432,9 @@ static bool ever_idle[MAX_CPUS];
 static bool
 ever_idle_cpu(unsigned int i)
 {
-	return i < MAX_CPUS && ever_idle[i];
+	/* (not one that sleep_cores= has taken off: a thread bound to it would wait until the screen is on again) */
+	return i < MAX_CPUS && ever_idle[i] &&
+	       (i >= 32 || (__atomic_load_n(&hakios_cpu_exit_mask, __ATOMIC_RELAXED) & (1u << i)) == 0);
 }
 
 /* the M3s' limit for this many online (exynos-hotplug_governor.c get_hpgov_maxfreq with the device tree's values) */
