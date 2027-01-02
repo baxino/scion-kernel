@@ -990,6 +990,31 @@ hakios_exynos_pcie_intx_ack(void)
 	return latched;
 }
 
+/*
+ * wifi_pcie_l1=1 (the default; 0: as before): the link's L1 (ASPM) allowed at both ends, if the endpoint has it. Nobody
+ * allowed it, so the link stood in L0 from boot to shutdown, 400 of 400 looks on a dark, idle Galaxy S9; with it 396 of
+ * 400 are in L1 and the battery gives about 20 mA less (281 -> 258 mA, four minutes each, 1 January 2027). The root
+ * port leaves L1 by itself when the AP asks (ELBI_APP_REQ_EXIT_L1_MODE, phy_up()). L1 only: no substates.
+ */
+static void
+link_l1_allow(void)
+{
+	uint32_t want = 1, at = cfg_rd(0x34) & 0xfc;
+
+	PE_parse_boot_argn("wifi_pcie_l1", &want, sizeof(want));
+	for (unsigned n = 0; at >= 0x40 && n < 24 && (cfg_rd(at) & 0xff) != 0x10; n++) {
+		at = (cfg_rd(at) >> 8) & 0xfc;
+	}
+	if (want == 0 || at < 0x40 || (cfg_rd(at) & 0xff) != 0x10 || ((cfg_rd(at + 0x0c) >> 10) & 2) == 0) {
+		say("exynos_pcie: 6: the link's L1 left off (wifi_pcie_l1=%u)\n", want);
+		return;
+	}
+	/* the root port first, then the endpoint; the status half is written 0 (its bits clear on 1) */
+	dbi_wr(DBI_LNKCTL, (dbi_rd(DBI_LNKCTL) & 0xfffcu) | 2);
+	cfg_wr(at + 0x10, (cfg_rd(at + 0x10) & 0xfffcu) | 2);
+	say("exynos_pcie: 6: the link's L1 allowed: root port %08x, endpoint %08x\n", dbi_rd(DBI_LNKCTL), cfg_rd(at + 0x10));
+}
+
 /* step 6: the endpoint's memory decoding on, and the endpoint to the radio's driver */
 static void
 hand_over(void)
@@ -1002,6 +1027,7 @@ hand_over(void)
 	say("exynos_pcie: 6: 1:00.0's memory decoding on (command bit 1; bus mastering is the radio driver's to set)\n");
 	cfg_wr(0x04, (cfg_rd(0x04) & 0xffffu) | 0x2u);
 	dma_path_open();
+	link_l1_allow();
 	say("exynos_pcie: 6: command/status now %08x; the endpoint handed to the radio's driver (brcmfmac=N)\n", cfg_rd(0x04));
 	handed_over = true;
 	hakios_brcmfmac_start();

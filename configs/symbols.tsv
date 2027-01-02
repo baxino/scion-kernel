@@ -1085,6 +1085,7 @@ WIFI_NVRAM	arg	wifi_nvram	User space	k	hakios.bcm4361.c
 WIFI_PAUSE	arg	wifi_pause	Wi-Fi	k	hakios.wifi.c	
 WIFI_PCIE	arg	wifi_pcie	Wi-Fi	k	(patch),hakios.exynos_pcie.c,starlte_wifi.c	a look, reading only: the PMU's isolation, CMU_FSYS1's gates and Q-channels, the five pins
 WIFI_PCIE_COHERENT	arg	wifi_pcie_coherent	Wi-Fi	k	hakios.exynos_pcie.c	
+WIFI_PCIE_L1	arg	wifi_pcie_l1	Wi-Fi	k	hakios.exynos_pcie.c	
 WIFI_PCIE_MMU_BYPASS	arg	wifi_pcie_mmu_bypass	Wi-Fi	k	hakios.exynos_pcie.c	
 WIFI_PCIE_MMU_PROBE	arg	wifi_pcie_mmu_probe	Wi-Fi	k	hakios.exynos_pcie.c	
 WIFI_PCIE_TRIES	arg	wifi_pcie_tries	Wi-Fi	k	hakios.exynos_pcie.c	

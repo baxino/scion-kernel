@@ -1124,6 +1124,7 @@ wifi_nvram	k
 wifi_pause	k
 wifi_pcie	k
 wifi_pcie_coherent	k
+wifi_pcie_l1	k
 wifi_pcie_mmu_bypass	k
 wifi_pcie_mmu_probe	k
 wifi_pcie_tries	k
