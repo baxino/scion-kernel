@@ -170,11 +170,36 @@ parse_triple(const char *name, const char *text, int32_t v[3])
 	return true;
 }
 
+/*
+ * A hub that stops for good. It answers nothing and sends nothing any more until its firmware is loaded again: seen on a
+ * Galaxy S9 after a change of a sensor's rate (one in several hundred to several thousand, 2 January 2027) and after the time was sent;
+ * iOS then had no rotation, no proximity and no compass until the phone was restarted. The barometer's samples come five
+ * times a second whatever user space asks for, so HUB_QUIET_S without one data frame is a hub that has stopped: run()
+ * returns, and shub_thread() brings it up again, HUB_RESTARTS times at most.
+ */
+#define HUB_QUIET_S     10
+#define HUB_RESTARTS    50
+
+static bool hub_stopped;
+
+/* after the sensors went on at the boot's rates: what user space had asked for before the hub was started again */
+static void
+rates_again(void)
+{
+	lck_mtx_lock(&shub_lock);
+	for (uint32_t id = 0; rates_made && id < SSP_SENSORS; id++) {
+		if (rate_ms[id] != HAKIOS_SENSOR_RATE_BOOT) {
+			rate_pending |= 1ull << id;
+		}
+	}
+	lck_mtx_unlock(&shub_lock);
+}
+
 static void
 run(void)
 {
-	uint32_t frames_at_time = 0;
-	uint64_t said_ns = now_ns(), probe_ns = now_ns() + 60 * NSEC_PER_SEC;
+	uint32_t frames_at_time = ssp.frames, frames_seen = ssp.frames;
+	uint64_t said_ns = now_ns(), probe_ns = now_ns() + 60 * NSEC_PER_SEC, frame_ns;
 
 	send_calibration();
 	send_board_setup();
@@ -186,9 +211,11 @@ run(void)
 		}
 		say("shub: 6: sensor %u on, every %u ms: %s\n", id, ms, sensor_on(id, ms) ? "taken" : "NOT taken");
 	}
+	rates_again();
 	state = "running";
 	idle_us = 4000;
 	gnss_live = true;
+	frame_ns = now_ns();
 	for (;;) {
 		uint64_t on = console_want_on, off = console_want_off;
 
@@ -232,6 +259,17 @@ run(void)
 		if (ssp.frames - frames_at_time >= 3000) {
 			frames_at_time = ssp.frames;
 			send_time();
+		}
+		if (ssp.frames != frames_seen || !(ssp.enabled & (1ull << SSP_PRESSURE))) {
+			frames_seen = ssp.frames;
+			frame_ns = now_ns();
+		} else if (now_ns() - frame_ns >= HUB_QUIET_S * NSEC_PER_SEC) {
+			say("shub: the hub has sent nothing for %u s (%u data frames before)\n", HUB_QUIET_S, ssp.frames);
+			state = "stopped";
+			gnss_live = false;
+			idle_us = 500;
+			hub_stopped = true;
+			return;
 		}
 	}
 }
@@ -299,6 +337,17 @@ shub_thread(void *param, __unused wait_result_t wr)
 		goto out;
 	}
 	(void)bring_up();
+	for (uint32_t n = 1; hub_stopped && n <= HUB_RESTARTS; n++) {
+		say("shub: started again (%u of %u at most)\n", n, HUB_RESTARTS);
+		hub_stopped = false;
+		ssp.enabled = 0;
+		ssp.init_done = 0;
+		memset(&ssprx, 0, sizeof(ssprx));       /* (what was left of a cut answer) */
+		if (!bring_up()) {
+			hub_stopped = true;
+			sleep_ms(30000);
+		}
+	}
 out:
 	say("shub: done: %llu bytes read, %llu sent, %u packets, %u refused, %u SPI errors, %u flow-control retries, %u "
 	    "times MCU_RESP did not come; the console's \"sensors\" can look and try again\n", bytes_in, bytes_out,
