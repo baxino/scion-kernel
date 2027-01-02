@@ -31,6 +31,9 @@ const struct ufshc_soc hc_socs[] = {
 		 */
 		.default_slots = 4, .cnr = true,
 		.look = exynos_look, .adopt = exynos_adopt, .nexus = exynos_nexus, .give_back = exynos_give_back,
+#ifdef EXYNOS_UFS_H8_IDLE_MS
+		.h8_idle_ms = EXYNOS_UFS_H8_IDLE_MS, .h8_phy = exynos_h8_phy,
+#endif
 	},
 #endif
 	/*
@@ -467,5 +470,6 @@ hc_own_probe(const char *name, uint32_t mode, uint32_t step)
 	if (hc_step == 4 && !hc_dead) {
 		return hc_stop_here(4, "ufs_native_step=5 reads LBA 0 and each unit's GPT and makes the devices");
 	}
+	hc_h8_start();
 	return !hc_dead;
 }

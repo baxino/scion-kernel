@@ -144,6 +144,61 @@ exynos_adopt(void)
 	return NULL;
 }
 
+/*
+ * The M-PHY around Hibern8 (ufs-cal-9810.c post_h8_enter and pre_h8_exit, the registers and values as facts): after the link
+ * went to sleep the lanes' receivers and the PLL are switched off, and before it comes out they are on again and each lane's
+ * CDR has locked. 100 tries of 40 us a lane, the lane's CDR started anew after each, as there. false: a lane did not lock.
+ */
+#define PMA_COMN_POWER          0x004
+#define PMA_CDR_LOCKED          0x01u           /* PMA_CDR_AFC bit 0 */
+
+bool
+exynos_h8_phy(bool asleep)
+{
+	static vm_offset_t m;
+	static const struct { uint32_t reg; uint8_t off, on; } trsv[] = { { 0x0c4, 0x99, 0xd9 }, { 0x0e8, 0x7f, 0x77 } };
+	bool ok = true;
+
+	if (m == 0 && (m = ml_io_map((vm_offset_t)EXY_PMA_PA, EXY_PMA_SIZE)) == 0) {
+		return false;
+	}
+#define PMA(r) (*(volatile uint32_t *)(m + (r)))
+	if (!asleep) {
+		PMA(PMA_COMN_POWER) = 0x3f;
+	}
+	for (uint32_t i = 0; i < sizeof(trsv) / sizeof(trsv[0]); i++) {
+		for (uint32_t lane = 0; lane < 2; lane++) {
+			PMA(PMA_TRSV(trsv[i].reg, lane)) = asleep ? trsv[i].off : trsv[i].on;
+		}
+	}
+	if (asleep) {
+		PMA(PMA_TRSV(0x0f0, 0)) = 0x7f;
+		PMA(PMA_TRSV(0x0f0, 1)) = 0x7f;
+		PMA(PMA_COMN_POWER) = 0x02;
+		__asm__ volatile ("dsb sy" ::: "memory");
+		return true;
+	}
+	delay(10);
+	PMA(PMA_TRSV(0x0f0, 0)) = 0xff;
+	PMA(PMA_TRSV(0x0f0, 1)) = 0xff;
+	for (uint32_t lane = 0; lane < 2; lane++) {
+		uint32_t tries = 0;
+
+		for (; tries < 100; tries++) {
+			delay(40);
+			if (PMA(PMA_TRSV(PMA_CDR_AFC, lane)) & PMA_CDR_LOCKED) {
+				break;
+			}
+			delay(1);
+			PMA(PMA_TRSV(0x0f0, lane)) = 0x7f;
+			PMA(PMA_TRSV(0x0f0, lane)) = 0xff;
+		}
+		ok = ok && tries < 100;
+	}
+#undef PMA
+	return ok;
+}
+
 /* the slot's nexus type: one for a SCSI command, zero for a query or NOP (hc_lock held, interrupts off) */
 void
 exynos_nexus(uint32_t slot, bool scsi)

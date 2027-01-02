@@ -292,7 +292,12 @@ extern unsigned int cpu_broadcast_xcall(uint32_t *synch, boolean_t self_xcall, v
 #define IS_FATAL            ((1u << 7) | (1u << 11) | (1u << 12) | (1u << 16) | (1u << 17) | (1u << 18))
 #define UIC_LINK_STARTUP    0x16
 #define UIC_DME_GET         0x01                /* a local attribute read */
+#define UIC_DME_HIBERNATE_ENTER 0x17            /* ufs_h8=: the link into Hibern8 while there is nothing to do */
 #define UIC_DME_HIBERNATE_EXIT 0x18             /* and, with ufs_native_h8exit=1, the link out of Hibern8 */
+#define IS_UPMS             (1u << 4)           /* power mode change, Hibern8 exit and Hibern8 enter done */
+#define IS_UHXS             (1u << 5)
+#define IS_UHES             (1u << 6)
+#define HCS_UPMCRS(h)       (((h) >> 8) & 7)    /* how it ended; 1: PWR_LOCAL, as asked */
 
 #include "hakios.ufshc_upiu.h"
 #include "hakios.ufshc_sense.h"
@@ -343,6 +348,8 @@ struct ufshc_soc {
 	bool crypto_look;                       /* its inline encryption capabilities are read and said (hakios.ufshc_crypto.c) */
 	const char *(*encrypt_ready)(void);     /* why its encryption engine is not to be used; NULL: nothing to ask, or it is */
 	bool h8_exit;                           /* ufs_native_h8exit=1 may take the link out of Hibern8 before NOP OUT */
+	uint32_t h8_idle_ms;                    /* own mode: ufs_h8= when none is given; 0: the link is never put to sleep */
+	bool (*h8_phy)(bool asleep);            /* its PHY after the link went into Hibern8, and before it comes out */
 	const char *(*look)(bool link);         /* own mode: the blocks beside the controller, read only; why not */
 	const char *(*adopt)(void);             /* own mode: the vendor's registers looked at and kept; why not */
 	const char *(*cold)(void);              /* ufs_native_cold=1: the host from nothing, before any register is read; why not */
@@ -351,6 +358,7 @@ struct ufshc_soc {
 };
 
 const char *exynos_look(bool link);
+bool exynos_h8_phy(bool asleep);
 const char *exynos_adopt(void);
 void exynos_nexus(uint32_t slot, bool scsi);
 void exynos_give_back(void);
@@ -497,6 +505,9 @@ void hc_boot_args(void);
 uint64_t hc_pci_find(void);
 bool hc_poll(uint32_t reg, uint32_t mask, uint32_t want, uint32_t ms);
 int hc_h8_exit(void);
+void hc_h8_start(void);
+bool hc_h8_awake(void);
+void hc_h8_end(void);
 const char * hc_link_look(void);
 void hc_crypto_look(uint32_t cap);
 const struct ufshc_crypto_caps *hc_crypto_caps(void);

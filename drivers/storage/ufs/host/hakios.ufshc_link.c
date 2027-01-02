@@ -2,6 +2,8 @@
  * hakios.ufshc_link.c: the link: the controller found on the PCI bus, register polls, UniPro attributes read by DME_GET, Hibern8 exit, the link looked at, and QEMU's controller enabled from reset.
  */
 #include "hakios.ufshc_internal.h"
+#include <kern/thread_call.h>
+#include <sys/sysctl.h>
 
 /* ---- own mode ---- */
 
@@ -102,6 +104,216 @@ hc_h8_exit(void)
 	hc_write(UFSHC_IS, IS_UCCS);
 	return result == 0 ? 0 : EIO;
 }
+
+/*
+ * ufs_h8=MS (own mode): MS milliseconds after the last request the link goes into Hibern8, and the next doorbell brings it
+ * out first. Without it the link, the M-PHY and the flash's own interface run at full power all day: on the Galaxy S9 with
+ * the screen dark that was more than half of what the phone took (1 January 2027, the PMIC's own meter: 652 mW on vdd_mldo with
+ * the link up, 149 mW with it asleep, and 54 mW less on vdd_lldo2). Samsung's kernel does the same from its clock gating.
+ *
+ * The order is ufshcd's: DME_HIBERNATE_ENTER, then the PHY off; the PHY on, then DME_HIBERNATE_EXIT. The controller's clocks
+ * stay on, so its registers can be read at any time. All of it with hc_lock held, which every doorbell is rung under. A
+ * thread call looks whether the link has been idle long enough; it runs only while there are requests, never on an idle
+ * phone. Anything that does not end as asked ends it for the boot: a sleep refused leaves the link up, as without ufs_h8=;
+ * a link that does not come back in three tries refuses the request, as a dead controller does. 0: never.
+ * kern.hakios.ufs_h8 is the same number (root may set it), kern.hakios.ufs_h8_stats what it did.
+ */
+#define H8_MS_MOST          10000
+#define H8_TRIES            3
+#define H8_DONE             (IS_UCCS | IS_UPMS | IS_UHXS | IS_UHES)
+#define PA_PWRMODE          0x1571
+static uint32_t h8_ms;
+static bool h8_asleep, h8_armed, h8_broken;
+static thread_call_t h8_call;
+static uint64_t h8_last, h8_since, h8_sleeps, h8_slept_us, h8_wake_sum_us, h8_wake_max_us;
+static uint32_t h8_mode;                        /* PA_PWRMode before the first sleep: every wake must find it again */
+
+static bool
+h8_uic(uint32_t command, uint32_t done)
+{
+	bool ok;
+
+	hc_write(UFSHC_IS, H8_DONE);
+	hc_write(UFSHC_UICCMDARG1, 0);
+	hc_write(UFSHC_UICCMDARG2, 0);
+	hc_write(UFSHC_UICCMDARG3, 0);
+	hc_write(UFSHC_UICCMD, command);
+	ok = hc_poll(UFSHC_IS, done, done, 500) && HCS_UPMCRS(hc_read(UFSHC_HCS)) == 1;
+	hc_write(UFSHC_IS, H8_DONE);
+	return ok;
+}
+
+static void
+h8_arm(uint32_t ms)
+{
+	uint64_t deadline;
+
+	clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
+	h8_armed = true;
+	thread_call_enter_delayed(h8_call, deadline);
+}
+
+/* the link out of Hibern8 if it is in it (hc_lock held). false: it did not come back */
+static bool
+h8_wake(void)
+{
+	uint64_t t = mach_absolute_time(), us;
+	uint32_t tries = 0, mode = 0;
+	bool phy, up = false;
+
+	if (!h8_asleep) {
+		return !h8_broken;
+	}
+	phy = hc_soc->h8_phy == NULL || hc_soc->h8_phy(false);
+	while (!up && tries++ < H8_TRIES) {
+		up = h8_uic(UIC_DME_HIBERNATE_EXIT, IS_UHXS);
+	}
+	h8_asleep = false;
+	if (!up) {
+		h8_broken = true;
+		h8_ms = 0;
+		hc_say("ufs: h8: THE LINK DID NOT COME BACK (the PHY %s, HCS %08x, IS %08x): no more requests\n",
+		    phy ? "locked" : "not locked", hc_read(UFSHC_HCS), hc_read(UFSHC_IS));
+		return false;
+	}
+	if (!phy || tries != 1 || hc_dme_get(PA_PWRMODE, 0, &mode) != 0 || mode != h8_mode) {
+		h8_ms = 0;
+		hc_say("ufs: h8: the link is back, but not as it was (the PHY %s, %u tries, power mode %x, %x before): "
+		    "it stays up from now on\n", phy ? "locked" : "not locked", tries, mode, h8_mode);
+	}
+	us = hc_us_since(t);
+	h8_slept_us += hc_us_since(h8_since) - us;
+	h8_wake_sum_us += us;
+	if (us > h8_wake_max_us) {
+		h8_wake_max_us = us;
+	}
+	return true;
+}
+
+static void
+h8_tick(__unused thread_call_param_t a, __unused thread_call_param_t b)
+{
+	uint64_t idle;
+
+	lck_mtx_lock(&hc_lock);
+	h8_armed = false;
+	if (h8_ms == 0 || h8_asleep || !hc_in || hc_closed || hc_dead) {
+		goto out;
+	}
+	idle = hc_us_since(h8_last) / 1000;
+	if (idle < h8_ms) {
+		h8_arm(h8_ms - (uint32_t)idle);
+		goto out;
+	}
+	if (hc_in_flight != 0 || hc_read(UFSHC_UTRLDBR) != 0 || (hc_read(UFSHC_HCS) & HCS_UCRDY) == 0) {
+		h8_arm(h8_ms);
+		goto out;
+	}
+	if (!h8_uic(UIC_DME_HIBERNATE_ENTER, IS_UHES)) {
+		h8_ms = 0;
+		hc_say("ufs: h8: the link would not sleep (HCS %08x, IS %08x, after %llu sleeps): it stays up from now on\n",
+		    hc_read(UFSHC_HCS), hc_read(UFSHC_IS), h8_sleeps);
+		(void)h8_uic(UIC_DME_HIBERNATE_EXIT, IS_UHXS);  /* (should it have gone half way; refused if not) */
+		goto out;
+	}
+	if (hc_soc->h8_phy != NULL) {
+		(void)hc_soc->h8_phy(true);
+	}
+	h8_asleep = true;
+	h8_since = mach_absolute_time();
+	h8_sleeps++;
+out:
+	lck_mtx_unlock(&hc_lock);
+}
+
+/* before a doorbell (hc_lock held): the link up, and looked at again h8_ms from now */
+bool
+hc_h8_awake(void)
+{
+	bool up = h8_wake();
+
+	h8_last = mach_absolute_time();
+	if (up && h8_ms != 0 && !h8_armed) {
+		h8_arm(h8_ms);
+	}
+	return up;
+}
+
+/* the controller given back: the link up, and no more sleep (hc_lock held, or the other processors stopped) */
+void
+hc_h8_end(void)
+{
+	h8_ms = 0;
+	(void)h8_wake();
+}
+
+/* own mode is up: from here on the link may sleep */
+void
+hc_h8_start(void)
+{
+	uint32_t ms = hc_soc->h8_idle_ms;
+
+	(void)PE_parse_boot_argn("ufs_h8", &ms, sizeof(ms));
+	if (hc_soc->h8_idle_ms == 0 || hc_dead) {
+		return;                         /* (a SoC whose PHY this kernel does not know how to put to sleep) */
+	}
+	lck_mtx_lock(&hc_lock);
+	if (h8_call == NULL && hc_dme_get(PA_PWRMODE, 0, &h8_mode) == 0) {
+		h8_call = thread_call_allocate(h8_tick, NULL);
+	}
+	h8_last = mach_absolute_time();
+	h8_ms = h8_call == NULL ? 0 : ms > H8_MS_MOST ? H8_MS_MOST : ms;
+	if (h8_ms != 0 && !h8_armed) {
+		h8_arm(h8_ms);
+	}
+	lck_mtx_unlock(&hc_lock);
+	hc_say("ufs: h8: the link sleeps after %u ms without a request%s (power mode %x)\n", h8_ms, h8_ms == 0 ? ": never" : "",
+	    h8_mode);
+}
+
+static int
+h8_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+{
+	int ms = (int)h8_ms, error = sysctl_io_number(req, ms, sizeof(ms), &ms, NULL);
+
+	if (error != 0 || req->newptr == 0) {
+		return error;
+	}
+	if (ms < 0 || ms > H8_MS_MOST) {
+		return EINVAL;
+	}
+	lck_mtx_lock(&hc_lock);
+	if (h8_call == NULL || h8_broken || !hc_in || hc_closed) {
+		error = ENODEV;
+	} else {
+		h8_ms = (uint32_t)ms;
+		error = hc_h8_awake() ? 0 : EIO;
+	}
+	lck_mtx_unlock(&hc_lock);
+	return error;
+}
+
+static int
+h8_stats_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
+{
+	char line[200];
+	uint64_t slept, n;
+
+	lck_mtx_lock(&hc_lock);
+	slept = h8_slept_us + (h8_asleep ? hc_us_since(h8_since) : 0);
+	n = h8_sleeps - h8_asleep;
+	snprintf(line, sizeof(line), "%s; %llu sleeps, %llu ms in all; a wake %llu us on average, %llu at most%s",
+	    h8_asleep ? "asleep" : "up", h8_sleeps, slept / 1000, n == 0 ? 0 : h8_wake_sum_us / n, h8_wake_max_us,
+	    h8_broken ? "; BROKEN" : "");
+	lck_mtx_unlock(&hc_lock);
+	return SYSCTL_OUT(req, line, strlen(line) + 1);
+}
+
+SYSCTL_DECL(_kern_hakios);
+SYSCTL_PROC(_kern_hakios, OID_AUTO, ufs_h8, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, h8_sysctl, "I",
+    "the UFS link sleeps after this many ms without a request (0: never)");
+SYSCTL_PROC(_kern_hakios, OID_AUTO, ufs_h8_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, h8_stats_sysctl, "A",
+    "the UFS link's sleeps");
 
 /*
  * The link look (ufs_native_step=2): the link as UEFI left it, from the host's own attributes (PA layer, UniPro 1.6): the

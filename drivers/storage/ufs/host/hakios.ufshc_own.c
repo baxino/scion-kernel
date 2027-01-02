@@ -93,6 +93,9 @@ ufshc_release(const char *why)
 	for (uint64_t t = mach_absolute_time(); hc_in_flight != 0 && hc_us_since(t) < 2000000;) {
 		IOSleep(1);
 	}
+	lck_mtx_lock(&hc_lock);
+	hc_h8_end();
+	lck_mtx_unlock(&hc_lock);
 	hc_encrypt_end();
 	hc_put_back(&r);
 	hc_put_back_print(why, &r, false);
@@ -375,6 +378,7 @@ hc_own_give_back(void)
 	uint64_t t;
 	uint8_t lun;
 
+	hc_h8_end();                            /* (no lock: the other processors are stopped) */
 	for (t = mach_absolute_time(); hc_read(UFSHC_UTRLDBR) != 0 && hc_us_since(t) < 1000000;) {
 		__builtin_arm_yield();
 	}

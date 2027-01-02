@@ -979,6 +979,7 @@ TU_DEBUG	arg	tu_debug	User space	u	HakiosMetalCA.m	Turnip's TU_DEBUG in the wind
 UCACHE_TRAP	arg	ucache_trap	User space	k	hakios_arm_init.h	
 UFS_BENCH	arg	ufs_bench	Storage and APFS	k	hakios.ufs.c	what one request through the loader costs, by size
 UFS_CHECK	arg	ufs_check	Storage and APFS	k	hakios.ufs.c	
+UFS_H8	arg	ufs_h8	Storage and APFS	k	hakios.ufshc_link.c	
 UFS_NATIVE	arg	ufs_native	Storage and APFS	kl	hakios.ufs.c,hakios.ufshc_own.c,loader.c	this kernel's own UFS driver has the controller for the run, no loader (1: beside UEFI's; 5: only look)
 UFS_NATIVE_ALLOW	arg	ufs_native_allow	Storage and APFS	k	hakios.ufs_rw.c	the partitions of this port's own that may be written where the flash is Android's too; none by default
 UFS_NATIVE_BENCH	arg	ufs_native_bench	Storage and APFS	k	hakios.ufs.c,hakios.ufs_own.c	

@@ -120,8 +120,9 @@ hc_ring(struct hc_slot *s, bool scsi)
 	bool ok;
 
 	lck_mtx_lock(&hc_lock);
+	ok = hc_h8_awake();                     /* (ufs_h8=: the link asleep comes back first) */
 	istate = ml_set_interrupts_enabled(FALSE);
-	ok = hc_in && !hc_closed && !hc_dead &&
+	ok = ok && hc_in && !hc_closed && !hc_dead &&
 	    hc_read(UFSHC_UTRLBA) == hc_list_lo && hc_read(UFSHC_UTRLBAU) == hc_list_hi &&
 	    (hc_read(UFSHC_UTRLRSR) & 1) != 0 && (hc_read(UFSHC_UTRLDBR) & bit) == 0;
 	if (hc_mode == HC_SHARED) {

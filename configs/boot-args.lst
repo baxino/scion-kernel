@@ -1013,6 +1013,7 @@ ucache_trap	k
 ufs	kl
 ufs_bench	k
 ufs_check	k
+ufs_h8	k
 ufs_native	kl
 ufs_native_allow	k
 ufs_native_bench	k

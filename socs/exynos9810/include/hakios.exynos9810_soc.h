@@ -63,6 +63,7 @@
 #define EXYNOS_UFS_VS_PA                        0x11121100UL
 #define EXYNOS_UFS_PMA_PA                       0x11124000UL
 #define EXYNOS_UFS_PMU_PHY_PA                   0x14060724UL
+#define EXYNOS_UFS_H8_IDLE_MS                   20u              /* ufs_h8= when not given: the link asleep after this long without a request */
 
 /* Display */
 #define EXYNOS_DPP_PA                           0x16020000UL
