@@ -304,13 +304,16 @@ boost_on(uint64_t last, uint64_t span, uint64_t now)
 	return last != 0 && span != 0 && now - last <= span;
 }
 
-/* a finger event (hakios.s6sy761.c): the stamp, and the thread woken when the touch boost was not already on */
+/*
+ * A finger event (hakios.s6sy761.c): the stamp, and the thread woken when the touch boost was not already on. Not with the
+ * screen dark: something lying on the glass held the M3s at 1469000 for 15 minutes of a dark screen (Galaxy S9, 31 Dec).
+ */
 void
 hakios_exynos_cpufreq_touch(void)
 {
 	uint64_t now, before;
 
-	if (!__atomic_load_n(&gov_running, __ATOMIC_ACQUIRE) || boost_span == 0) {
+	if (!__atomic_load_n(&gov_running, __ATOMIC_ACQUIRE) || boost_span == 0 || hakios_dark_saving()) {
 		return;
 	}
 	now = mach_absolute_time();
@@ -340,7 +343,7 @@ hakios_exynos_cpufreq_fingers(uint32_t down)
 	now = mach_absolute_time();
 	before = __atomic_exchange_n(&fingers, down, __ATOMIC_RELEASE);
 	if (before == 0 && down != 0) {
-		if (gov_wake) {
+		if (gov_wake && !hakios_dark_saving()) {
 			hakios_mali_frame();
 		}
 		__atomic_store_n(&finger_since, now, __ATOMIC_RELEASE);
@@ -351,7 +354,7 @@ hakios_exynos_cpufreq_fingers(uint32_t down)
 			__atomic_fetch_add(&finger_time, now - since, __ATOMIC_RELAXED);
 		}
 	}
-	if (down > before) {
+	if (down > before && !hakios_dark_saving()) {
 		__atomic_store_n(&finger_edge, now, __ATOMIC_RELEASE);
 		(void)thread_wakeup_prim((event_t)&boost_event, FALSE, THREAD_AWAKENED);
 	}
