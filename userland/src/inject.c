@@ -1424,7 +1424,10 @@ orientation_from(double x, double y, double z, uint64_t now_us)
  *   - the hub is asked for that rate (write() to /dev/hakios-sensors, sys/hakios.sensors.h): 5 ms to 1 s, or off;
  *   - the accelerometer stays on at ORIENTATION_MS at least while backboardd follows the orientation (the
  *     CMDeviceOrientationManager handler of orientation_fixes()), which reads the raw samples, not the events;
- *   - until the event server has set an interval, the hub keeps its boot rate.
+ *   - until the event server has set an interval, the hub keeps its boot rate; but the gyroscope and the magnetometer
+ *     start at 0: the event server sets no interval before a client asks for one, and with no such client the two
+ *     streamed 100 events a second all night (Galaxy S9, 1 January: backboardd at 15% of a core with the screen off,
+ *     0.5% with the two off).
  * Light, proximity and pressure stay at the boot's 200 ms: tap to wake and the calls' screen need the proximity.
  * A kernel without the write (before 13 November) refuses it; the events are still thinned here.
  */
@@ -1536,6 +1539,13 @@ make_sensor_services(void)
 	    (void *)sensor.light, (void *)sensor.accel, (void *)sensor.proximity, (void *)sensor.gyro, (void *)sensor.compass);
 	CFRelease(one);
 	CFRelease(proximity);
+	/* nobody has asked for these two yet: off until a client does (an interval set meanwhile is kept) */
+	if (sensor.gyro_made != NULL) {
+		(void)__sync_bool_compare_and_swap(&sensor.gyro_made->interval_us, -1, 0);
+	}
+	if (sensor.compass_made != NULL) {
+		(void)__sync_bool_compare_and_swap(&sensor.compass_made->interval_us, -1, 0);
+	}
 	sensor_rates_changed();
 }
 
